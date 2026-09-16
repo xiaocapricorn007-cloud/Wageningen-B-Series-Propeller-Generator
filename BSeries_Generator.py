@@ -69,6 +69,13 @@ class BSeriesGeneratorApp:
             num_points = int(self.params["Chord Points (per slice)"].get())
             num_radial = int(self.params["Radial Slices (smoothness)"].get())
             
+            # Downsample for 3D Viewer to prevent matplotlib lag
+            if view_3d and not export_stl:
+                num_points = min(num_points, 30)
+                num_radial = min(num_radial, 15)
+                self.status_label.config(text="Generating low-res preview mesh...", foreground="orange")
+                self.root.update()
+            
             # 1. 1969/1975 4-Bladed B-Series Tabular Constants (r/R from 0.2 to 1.0)
             r_R_base = np.array([0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0])
             c_r_const_base = np.array([1.662, 1.882, 2.050, 2.152, 2.187, 2.144, 1.970, 1.582, 0.0])
