@@ -11,7 +11,7 @@ class BSeriesGeneratorApp:
     def __init__(self, root):
         self.root = root
         self.root.title("Wageningen B-Series 3D Generator (1975 Polynomials)")
-        self.root.geometry("450x450")
+        self.root.geometry("450x480")
         
         # Style
         style = ttk.Style()
@@ -31,6 +31,7 @@ class BSeriesGeneratorApp:
             "Pitch/Diameter (P/D)": tk.StringVar(value="1.013"),
             "Expanded Area Ratio (Ae/Ao)": tk.StringVar(value="0.695"),
             "Rake Angle (deg)": tk.StringVar(value="15.0"),
+            "Hub/Diameter Ratio (d/D)": tk.StringVar(value="0.20"),
             "Chord Points (per slice)": tk.StringVar(value="100"),
             "Radial Slices (smoothness)": tk.StringVar(value="40")
         }
@@ -66,6 +67,7 @@ class BSeriesGeneratorApp:
             P_D = float(self.params["Pitch/Diameter (P/D)"].get())
             Ae_Ao = float(self.params["Expanded Area Ratio (Ae/Ao)"].get())
             rake_deg = float(self.params["Rake Angle (deg)"].get())
+            d_D = float(self.params.get("Hub/Diameter Ratio (d/D)", tk.StringVar(value="0.20")).get())
             num_points = int(self.params["Chord Points (per slice)"].get())
             num_radial = int(self.params["Radial Slices (smoothness)"].get())
             
@@ -88,7 +90,8 @@ class BSeriesGeneratorApp:
             cs_t = CubicSpline(r_R_base, t_r_D_base)
             
             # Stop at 0.99 to prevent zero-chord tip issues during 3D modeling
-            r_R = np.linspace(0.2, 0.99, num_radial)
+            # Start at d_D (the hub ratio) so the blade perfectly connects to the custom hub
+            r_R = np.linspace(d_D, 0.99, num_radial)
             c_r_const = cs_c(r_R)
             a_r_c_r = cs_a(r_R)
             t_r_D = cs_t(r_R)
@@ -207,7 +210,7 @@ class BSeriesGeneratorApp:
                     # We will intentionally leave the root open so it seamlessly intersects with the hub body
                 
                 # Build Hub
-                R_hub = 0.1 * D # Standard B-Series Hub radius is 0.2*D diameter
+                R_hub = (d_D * D) / 2.0 # Custom hub radius
                 # Get z-limits from the blade roots to cover the entire attachment area
                 all_z = [pt[2] for sec in sections_points for pt in sec]
                 root_z = [pt[2] for pt in sections_points[0]]
