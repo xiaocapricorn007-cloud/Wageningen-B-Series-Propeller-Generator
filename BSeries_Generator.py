@@ -31,7 +31,8 @@ class BSeriesGeneratorApp:
             "Pitch/Diameter (P/D)": tk.StringVar(value="1.013"),
             "Expanded Area Ratio (Ae/Ao)": tk.StringVar(value="0.695"),
             "Rake Angle (deg)": tk.StringVar(value="15.0"),
-            "Smoothing Points (per slice)": tk.StringVar(value="200")
+            "Chord Points (per slice)": tk.StringVar(value="100"),
+            "Radial Slices (smoothness)": tk.StringVar(value="40")
         }
         
         # Create input fields dynamically
@@ -65,13 +66,25 @@ class BSeriesGeneratorApp:
             P_D = float(self.params["Pitch/Diameter (P/D)"].get())
             Ae_Ao = float(self.params["Expanded Area Ratio (Ae/Ao)"].get())
             rake_deg = float(self.params["Rake Angle (deg)"].get())
-            num_points = int(self.params["Smoothing Points (per slice)"].get())
+            num_points = int(self.params["Chord Points (per slice)"].get())
+            num_radial = int(self.params["Radial Slices (smoothness)"].get())
             
             # 1. 1969/1975 4-Bladed B-Series Tabular Constants (r/R from 0.2 to 1.0)
-            r_R = np.array([0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0])
-            c_r_const = np.array([1.662, 1.882, 2.050, 2.152, 2.187, 2.144, 1.970, 1.582, 0.0])
-            a_r_c_r = np.array([0.617, 0.613, 0.601, 0.586, 0.561, 0.524, 0.463, 0.351, 0.0])
-            t_r_D = np.array([0.0366, 0.0324, 0.0282, 0.0240, 0.0198, 0.0156, 0.0114, 0.0072, 0.0030])
+            r_R_base = np.array([0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0])
+            c_r_const_base = np.array([1.662, 1.882, 2.050, 2.152, 2.187, 2.144, 1.970, 1.582, 0.0])
+            a_r_c_r_base = np.array([0.617, 0.613, 0.601, 0.586, 0.561, 0.524, 0.463, 0.351, 0.0])
+            t_r_D_base = np.array([0.0366, 0.0324, 0.0282, 0.0240, 0.0198, 0.0156, 0.0114, 0.0072, 0.0030])
+            
+            # Smooth interpolation of the radial parameters to create many slices
+            cs_c = CubicSpline(r_R_base, c_r_const_base)
+            cs_a = CubicSpline(r_R_base, a_r_c_r_base)
+            cs_t = CubicSpline(r_R_base, t_r_D_base)
+            
+            # Stop at 0.99 to prevent zero-chord tip issues during 3D modeling
+            r_R = np.linspace(0.2, 0.99, num_radial)
+            c_r_const = cs_c(r_R)
+            a_r_c_r = cs_a(r_R)
+            t_r_D = cs_t(r_R)
             
             # Non-dimensional chord points P 
             P_raw = np.array([1.0, 0.95, 0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.2, 0.0, 
@@ -89,7 +102,7 @@ class BSeriesGeneratorApp:
             sections_points = []
             
             # Process each radial section
-            for i in range(len(r_R) - 1): # Skip the absolute tip (1.0)
+            for i in range(len(r_R)):
                 r = r_R[i] * (D / 2.0)
                 chord = c_r_const[i] * D * (Ae_Ao / Z)
                 t_max = t_r_D[i] * D
@@ -142,17 +155,16 @@ class BSeriesGeneratorApp:
                 faces = []
                 v_idx = 0
                 
-                # Generate full propeller geometry
-                Z_rot = Z if export_stl else 1 # View just 1 blade for speed, export all for STL
+                # We always render all blades now
+                Z_rot = Z 
                 
+                # Build blades
                 for blade in range(Z_rot):
                     angle = blade * (2 * np.pi / Z)
                     c_a, s_a = np.cos(angle), np.sin(angle)
                     
-                    # Store start vertex index for this blade
                     blade_start_idx = v_idx
                     
-                    # Add all vertices for this blade
                     for sec in sections_points:
                         for pt in sec:
                             x_rot = pt[0] * c_a - pt[1] * s_a
@@ -163,7 +175,7 @@ class BSeriesGeneratorApp:
                     num_sec = len(sections_points)
                     pts_per_sec = len(sections_points[0])
                     
-                    # Create faces (triangles) between sections
+                    # Faces between sections
                     for i in range(num_sec - 1):
                         for j in range(pts_per_sec):
                             j_next = (j + 1) % pts_per_sec
@@ -176,16 +188,7 @@ class BSeriesGeneratorApp:
                             faces.append([p1, p2, p3])
                             faces.append([p2, p4, p3])
                             
-                    # Optional: Cap root and tip by connecting to centroid
-                    # Root
-                    root_centroid_idx = v_idx
-                    r_cent = np.mean([vertices[blade_start_idx + j] for j in range(pts_per_sec)], axis=0)
-                    vertices.append(r_cent)
-                    v_idx += 1
-                    for j in range(pts_per_sec):
-                        faces.append([root_centroid_idx, blade_start_idx + (j+1)%pts_per_sec, blade_start_idx + j])
-                    
-                    # Tip
+                    # Cap tip by connecting to centroid
                     tip_start = blade_start_idx + (num_sec - 1) * pts_per_sec
                     tip_centroid_idx = v_idx
                     t_cent = np.mean([vertices[tip_start + j] for j in range(pts_per_sec)], axis=0)
@@ -193,7 +196,58 @@ class BSeriesGeneratorApp:
                     v_idx += 1
                     for j in range(pts_per_sec):
                         faces.append([tip_centroid_idx, tip_start + j, tip_start + (j+1)%pts_per_sec])
+                        
+                    # We will intentionally leave the root open so it seamlessly intersects with the hub body
                 
+                # Build Hub
+                R_hub = 0.1 * D # Standard B-Series Hub radius is 0.2*D diameter
+                # Get z-limits from the blade roots to cover the entire attachment area
+                all_z = [pt[2] for sec in sections_points for pt in sec]
+                root_z = [pt[2] for pt in sections_points[0]]
+                z_min = min(root_z) - 0.05 * D # extend front
+                z_max = max(root_z) + 0.05 * D # extend back
+                
+                num_hub_theta = 120
+                num_hub_z = 2
+                hub_thetas = np.linspace(0, 2*np.pi, num_hub_theta)
+                hub_zs = np.linspace(z_min, z_max, num_hub_z)
+                
+                hub_start_idx = v_idx
+                for hz in hub_zs:
+                    for hth in hub_thetas:
+                        vertices.append([R_hub * np.cos(hth), R_hub * np.sin(hth), hz])
+                        v_idx += 1
+                        
+                # Hub cylinder faces
+                for i in range(num_hub_z - 1):
+                    for j in range(num_hub_theta):
+                        j_next = (j + 1) % num_hub_theta
+                        p1 = hub_start_idx + i * num_hub_theta + j
+                        p2 = hub_start_idx + i * num_hub_theta + j_next
+                        p3 = hub_start_idx + (i + 1) * num_hub_theta + j
+                        p4 = hub_start_idx + (i + 1) * num_hub_theta + j_next
+                        
+                        faces.append([p1, p2, p3])
+                        faces.append([p2, p4, p3])
+                        
+                # Top Cap (z_max)
+                top_center_idx = v_idx
+                vertices.append([0, 0, z_max])
+                v_idx += 1
+                for j in range(num_hub_theta):
+                    faces.append([top_center_idx, 
+                                  hub_start_idx + (num_hub_z - 1) * num_hub_theta + j, 
+                                  hub_start_idx + (num_hub_z - 1) * num_hub_theta + (j+1)%num_hub_theta])
+                                  
+                # Bottom Cap (z_min)
+                bottom_center_idx = v_idx
+                vertices.append([0, 0, z_min])
+                v_idx += 1
+                for j in range(num_hub_theta):
+                    faces.append([bottom_center_idx, 
+                                  hub_start_idx + (j+1)%num_hub_theta, 
+                                  hub_start_idx + j])
+
                 vertices = np.array(vertices)
                 faces = np.array(faces)
 
@@ -205,18 +259,30 @@ class BSeriesGeneratorApp:
                     stl_path = os.path.join(os.getcwd(), "Wageningen_Propeller.stl")
                     prop_mesh.save(stl_path)
                     self.status_label.config(text=f"STL Saved: {stl_path}", foreground="green")
-                    messagebox.showinfo("Success", f"Full {Z}-blade STL saved successfully!")
+                    messagebox.showinfo("Success", f"Full {Z}-blade STL with hub saved successfully!")
 
                 if view_3d:
                     self.status_label.config(text="Opening 3D Viewer...", foreground="green")
-                    fig = plt.figure("Propeller 3D View")
+                    fig = plt.figure("Propeller 3D View (Full Assembly)")
                     ax = fig.add_subplot(111, projection='3d')
                     ax.plot_trisurf(vertices[:, 0], vertices[:, 1], vertices[:, 2], triangles=faces, cmap='viridis', edgecolor='none')
+                    
+                    # Set equal axis limits for proper proportion
+                    max_range = np.array([vertices[:, 0].max()-vertices[:, 0].min(), 
+                                          vertices[:, 1].max()-vertices[:, 1].min(), 
+                                          vertices[:, 2].max()-vertices[:, 2].min()]).max() / 2.0
+                    mid_x = (vertices[:, 0].max()+vertices[:, 0].min()) * 0.5
+                    mid_y = (vertices[:, 1].max()+vertices[:, 1].min()) * 0.5
+                    mid_z = (vertices[:, 2].max()+vertices[:, 2].min()) * 0.5
+                    ax.set_xlim(mid_x - max_range, mid_x + max_range)
+                    ax.set_ylim(mid_y - max_range, mid_y + max_range)
+                    ax.set_zlim(mid_z - max_range, mid_z + max_range)
+                    
                     ax.set_xlabel('X')
                     ax.set_ylabel('Y')
                     ax.set_zlabel('Z (Axial)')
-                    ax.set_aspect('equal')
                     plt.show()
+                    self.status_label.config(text="Ready.", foreground="blue")
             
         except Exception as e:
             self.status_label.config(text="Error generating geometry.", foreground="red")
