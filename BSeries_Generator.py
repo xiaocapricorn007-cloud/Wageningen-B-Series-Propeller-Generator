@@ -48,7 +48,7 @@ class BSeriesGeneratorApp:
         # Generate TXT Button
         ttk.Button(btn_frame, text="Generate XYZ (.txt)", command=lambda: self.generate_geometry(export_txt=True)).grid(row=0, column=0, padx=5, pady=5)
         # Generate STL Button
-        ttk.Button(btn_frame, text="Export Full Propeller (.stl)", command=lambda: self.generate_geometry(export_stl=True)).grid(row=0, column=1, padx=5, pady=5)
+        ttk.Button(btn_frame, text="Export 3D Mesh (.stl / .obj)", command=lambda: self.generate_geometry(export_stl=True)).grid(row=0, column=1, padx=5, pady=5)
         # View 3D Button
         ttk.Button(btn_frame, text="View 3D Model", command=lambda: self.generate_geometry(view_3d=True)).grid(row=1, column=0, columnspan=2, padx=5, pady=5, sticky='we')
         
@@ -272,20 +272,33 @@ class BSeriesGeneratorApp:
                 if export_stl:
                     save_path = filedialog.asksaveasfilename(
                         defaultextension=".stl",
-                        filetypes=[("STL Files", "*.stl"), ("All Files", "*.*")],
-                        initialfile="Wageningen_Propeller.stl",
-                        title="Save Propeller STL As"
+                        filetypes=[("STL Files", "*.stl"), ("Wavefront OBJ", "*.obj"), ("All Files", "*.*")],
+                        initialfile="Wageningen_Propeller",
+                        title="Save Propeller Mesh As"
                     )
                     if not save_path:
                         self.status_label.config(text="Save cancelled.", foreground="blue")
                         return
-                    prop_mesh = mesh.Mesh(np.zeros(faces.shape[0], dtype=mesh.Mesh.dtype))
-                    for i, f in enumerate(faces):
-                        for j in range(3):
-                            prop_mesh.vectors[i][j] = vertices[f[j], :]
-                    prop_mesh.save(save_path)
-                    self.status_label.config(text=f"STL Saved: {save_path}", foreground="green")
-                    messagebox.showinfo("Success", f"Full {Z}-blade STL with hub saved successfully!")
+                        
+                    if save_path.lower().endswith('.obj'):
+                        # Export Wavefront OBJ
+                        with open(save_path, 'w') as f:
+                            f.write("# Wageningen B-Series Propeller Generator\n")
+                            for v in vertices:
+                                f.write(f"v {v[0]:.6f} {v[1]:.6f} {v[2]:.6f}\n")
+                            for face in faces:
+                                # OBJ uses 1-based indexing
+                                f.write(f"f {face[0]+1} {face[1]+1} {face[2]+1}\n")
+                    else:
+                        # Export STL (default)
+                        prop_mesh = mesh.Mesh(np.zeros(faces.shape[0], dtype=mesh.Mesh.dtype))
+                        for i, f in enumerate(faces):
+                            for j in range(3):
+                                prop_mesh.vectors[i][j] = vertices[f[j], :]
+                        prop_mesh.save(save_path)
+                        
+                    self.status_label.config(text=f"Mesh Saved: {save_path}", foreground="green")
+                    messagebox.showinfo("Success", f"Full {Z}-blade 3D Mesh saved successfully!")
 
                 if view_3d:
                     self.status_label.config(text="Opening 3D Viewer...", foreground="green")
