@@ -48,7 +48,7 @@ class BSeriesGeneratorApp:
         # Generate TXT Button
         ttk.Button(btn_frame, text="Generate XYZ (.txt)", command=lambda: self.generate_geometry(export_txt=True)).grid(row=0, column=0, padx=5, pady=5)
         # Generate STL Button
-        ttk.Button(btn_frame, text="Export 3D Mesh (.stl / .obj)", command=lambda: self.generate_geometry(export_stl=True)).grid(row=0, column=1, padx=5, pady=5)
+        ttk.Button(btn_frame, text="Export 3D CAD (.stl / .obj / .step)", command=lambda: self.generate_geometry(export_stl=True)).grid(row=0, column=1, padx=5, pady=5)
         # View 3D Button
         ttk.Button(btn_frame, text="View 3D Model", command=lambda: self.generate_geometry(view_3d=True)).grid(row=1, column=0, columnspan=2, padx=5, pady=5, sticky='we')
         
@@ -272,15 +272,55 @@ class BSeriesGeneratorApp:
                 if export_stl:
                     save_path = filedialog.asksaveasfilename(
                         defaultextension=".stl",
-                        filetypes=[("STL Files", "*.stl"), ("Wavefront OBJ", "*.obj"), ("All Files", "*.*")],
+                        filetypes=[("STL Files", "*.stl"), ("Wavefront OBJ", "*.obj"), ("STEP CAD Files", "*.step"), ("All Files", "*.*")],
                         initialfile="Wageningen_Propeller",
-                        title="Save Propeller Mesh As"
+                        title="Save Propeller Model As"
                     )
                     if not save_path:
                         self.status_label.config(text="Save cancelled.", foreground="blue")
                         return
                         
-                    if save_path.lower().endswith('.obj'):
+                    if save_path.lower().endswith('.step'):
+                        self.status_label.config(text="Building solid NURBS model (this may take a minute)...", foreground="orange")
+                        self.root.update()
+                        import cadquery as cq
+                        
+                        # Rebuild as NURBS surfaces using CadQuery
+                        wires = []
+                        for sec in sections_points:
+                            pts = [cq.Vector(p[0], p[1], p[2]) for p in sec]
+                            if (pts[0] - pts[-1]).Length > 1e-6:
+                                pts.append(pts[0])
+                            
+                            edge = cq.Edge.makeSpline(pts)
+                            wire = cq.Wire.assembleEdges([edge])
+                            wires.append(wire)
+                            
+                        # Loft the wires for one blade
+                        blade = cq.Workplane("XY").add(wires).loft(ruled=False)
+                        
+                        # Rotate and union all blades
+                        propeller = None
+                        for b in range(Z):
+                            angle = b * (360.0 / Z)
+                            rotated_blade = blade.rotate((0,0,0), (0,0,1), angle)
+                            if propeller is None:
+                                propeller = rotated_blade
+                            else:
+                                propeller = propeller.union(rotated_blade)
+                                
+                        # Calculate Hub dimensions and union
+                        R_hub_cq = (d_D * D) / 2.0
+                        root_z = [pt[2] for pt in sections_points[0]]
+                        z_min_cq = min(root_z) - 0.05 * D
+                        z_max_cq = max(root_z) + 0.05 * D
+                        
+                        hub = cq.Workplane("XY").workplane(offset=z_min_cq).circle(R_hub_cq).extrude(z_max_cq - z_min_cq)
+                        propeller = propeller.union(hub)
+                        
+                        cq.exporters.export(propeller, save_path)
+                        
+                    elif save_path.lower().endswith('.obj'):
                         # Export Wavefront OBJ
                         with open(save_path, 'w') as f:
                             f.write("# Wageningen B-Series Propeller Generator\n")
