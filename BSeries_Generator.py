@@ -1,5 +1,5 @@
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import ttk, messagebox, filedialog
 import numpy as np
 from scipy.interpolate import CubicSpline
 import os
@@ -153,7 +153,15 @@ class BSeriesGeneratorApp:
             sections_points = np.array(sections_points)
 
             if export_txt:
-                save_path = os.path.join(os.getcwd(), "Propeller_Coordinates.txt")
+                save_path = filedialog.asksaveasfilename(
+                    defaultextension=".txt",
+                    filetypes=[("Text Files", "*.txt"), ("All Files", "*.*")],
+                    initialfile="Propeller_Coordinates.txt",
+                    title="Save Propeller Coordinates As"
+                )
+                if not save_path:
+                    self.status_label.config(text="Save cancelled.", foreground="blue")
+                    return
                 with open(save_path, "w") as file:
                     file.write("\n".join(output_lines))
                 self.status_label.config(text=f"TXT Saved: {save_path}", foreground="green")
@@ -262,13 +270,21 @@ class BSeriesGeneratorApp:
                 faces = np.array(faces)
 
                 if export_stl:
+                    save_path = filedialog.asksaveasfilename(
+                        defaultextension=".stl",
+                        filetypes=[("STL Files", "*.stl"), ("All Files", "*.*")],
+                        initialfile="Wageningen_Propeller.stl",
+                        title="Save Propeller STL As"
+                    )
+                    if not save_path:
+                        self.status_label.config(text="Save cancelled.", foreground="blue")
+                        return
                     prop_mesh = mesh.Mesh(np.zeros(faces.shape[0], dtype=mesh.Mesh.dtype))
                     for i, f in enumerate(faces):
                         for j in range(3):
                             prop_mesh.vectors[i][j] = vertices[f[j], :]
-                    stl_path = os.path.join(os.getcwd(), "Wageningen_Propeller.stl")
-                    prop_mesh.save(stl_path)
-                    self.status_label.config(text=f"STL Saved: {stl_path}", foreground="green")
+                    prop_mesh.save(save_path)
+                    self.status_label.config(text=f"STL Saved: {save_path}", foreground="green")
                     messagebox.showinfo("Success", f"Full {Z}-blade STL with hub saved successfully!")
 
                 if view_3d:
