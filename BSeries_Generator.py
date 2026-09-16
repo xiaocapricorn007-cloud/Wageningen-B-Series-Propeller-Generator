@@ -90,8 +90,8 @@ class BSeriesGeneratorApp:
             cs_t = CubicSpline(r_R_base, t_r_D_base)
             
             # Stop at 0.99 to prevent zero-chord tip issues during 3D modeling
-            # Start at d_D (the hub ratio) so the blade perfectly connects to the custom hub
-            r_R = np.linspace(d_D, 0.99, num_radial)
+            # Start at d_D * 0.90 so the blade penetrates the custom hub for a perfect solid union
+            r_R = np.linspace(d_D * 0.90, 0.99, num_radial)
             c_r_const = cs_c(r_R)
             a_r_c_r = cs_a(r_R)
             t_r_D = cs_t(r_R)
@@ -316,7 +316,29 @@ class BSeriesGeneratorApp:
                         z_max_cq = max(root_z) + 0.05 * D
                         
                         hub = cq.Workplane("XY").workplane(offset=z_min_cq).circle(R_hub_cq).extrude(z_max_cq - z_min_cq)
+                        
+                        # Union to create a single continuous enclosed body
                         propeller = propeller.union(hub)
+                        
+                        try:
+                            # Attempt to fillet the intersection edges between blades and hub
+                            # We select edges whose center points sit exactly on the hub radius
+                            class RootIntersectionSelector(cq.Selector):
+                                def filter(self, objectList):
+                                    res = []
+                                    for o in objectList:
+                                        if type(o) == cq.Edge:
+                                            # Check midpoint of edge
+                                            pt = o.positionAt(0.5)
+                                            rad = (pt.x**2 + pt.y**2)**0.5
+                                            if abs(rad - R_hub_cq) < 1e-2: # near the hub surface
+                                                res.append(o)
+                                    return res
+                            
+                            fillet_radius = 0.015 * D # standard proportional fillet
+                            propeller = propeller.edges(RootIntersectionSelector()).fillet(fillet_radius)
+                        except Exception as e:
+                            print(f"Note: Could not calculate fillet mesh. Proceeding with sharp intersections. ({e})")
                         
                         cq.exporters.export(propeller, save_path)
                         
