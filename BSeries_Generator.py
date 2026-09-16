@@ -296,15 +296,24 @@ class BSeriesGeneratorApp:
                         wires = []
                         for sec in sections_points:
                             pts = [cq.Vector(p[0], p[1], p[2]) for p in sec]
-                            if (pts[0] - pts[-1]).Length > 1e-6:
-                                pts.append(pts[0])
                             
-                            edge = cq.Edge.makeSpline(pts)
+                            # Filter out perfectly duplicate adjacent points which crash OpenCASCADE
+                            filtered_pts = [pts[0]]
+                            for p in pts[1:]:
+                                if (p - filtered_pts[-1]).Length > 1e-6:
+                                    filtered_pts.append(p)
+                            
+                            # Close the loop
+                            if (filtered_pts[0] - filtered_pts[-1]).Length > 1e-6:
+                                filtered_pts.append(filtered_pts[0])
+                            
+                            edge = cq.Edge.makeSpline(filtered_pts)
                             wire = cq.Wire.assembleEdges([edge])
                             wires.append(wire)
                             
                         # Loft the wires for one blade
-                        blade = cq.Workplane("XY").add(wires).loft(ruled=False)
+                        solid = cq.Solid.makeLoft(wires)
+                        blade = cq.Workplane("XY").add(solid)
                         
                         # Rotate and union all blades
                         propeller = None
@@ -393,6 +402,8 @@ class BSeriesGeneratorApp:
                     self.status_label.config(text="Ready.", foreground="blue")
             
         except Exception as e:
+            import traceback
+            traceback.print_exc()
             self.status_label.config(text="Error generating geometry.", foreground="red")
             messagebox.showerror("Error", str(e))
 
