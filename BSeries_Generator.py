@@ -6,6 +6,13 @@ import os
 import matplotlib.pyplot as plt
 from mpl_toolkits.mplot3d import Axes3D
 from stl import mesh
+import logging
+
+# Suppress Windows Font Cache warnings from Matplotlib
+logging.getLogger('matplotlib.font_manager').setLevel(logging.ERROR)
+import matplotlib as mpl
+mpl.rcParams['font.family'] = 'sans-serif'
+mpl.rcParams['font.sans-serif'] = ['Arial', 'DejaVu Sans']
 
 class BSeriesGeneratorApp:
     def __init__(self, root):
