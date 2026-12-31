@@ -1,4 +1,6 @@
 """Geometry and file export for Wageningen B-series propellers. No GUI code here."""
+import os
+
 import numpy as np
 from scipy.interpolate import CubicSpline, PchipInterpolator
 
@@ -97,7 +99,7 @@ def blade_sections(D, Z, P_D, Ae_Ao, rake_deg, d_D, num_points, num_radial):
     cs_b = PchipInterpolator(R_TABLE, B_TABLE_3 if three else B_TABLE)
     cs_t = CubicSpline(R_TABLE, AR_TABLE - BR_TABLE * Z)
 
-    # Stop at 0.99 to prevent zero-chord tip issues during 3D modeling
+    # Stop at 0.99, because the chord is zero at 1.0. tip_point() closes the blade from there.
     # Start at d_D * 0.90 so the blade penetrates the custom hub for a perfect solid union
     r_R = np.linspace(d_D * 0.90, 0.99, num_radial)
     c_r_const = cs_c(r_R)
@@ -160,186 +162,127 @@ def xyz_lines(sections_points):
     return lines
 
 
-def build_mesh(sections_points, D, Z, d_D):
-    """Triangles for all the blades and the hub: (vertices, faces)."""
-    # Triangulate
-    vertices = []
-    faces = []
-    v_idx = 0
+def tip_point(D, Z, P_D, rake_deg):
+    """The blade tip at r = D/2, where the chord is zero, at half the tip thickness."""
+    R = D / 2.0
+    pitch_angle = np.arctan(P_D / np.pi)
+    y = 0.5 * (AR_TABLE[-1] - BR_TABLE[-1] * Z) * D
+    theta = -y * np.sin(pitch_angle) / R
+    axial = y * np.cos(pitch_angle) - 0.8 * R * np.tan(np.radians(rake_deg))
+    return np.array([R * np.cos(theta), R * np.sin(theta), axial])
 
-    # We always render all blades now
-    Z_rot = Z
 
-    # Build blades
-    for blade in range(Z_rot):
-        angle = blade * (2 * np.pi / Z)
-        c_a, s_a = np.cos(angle), np.sin(angle)
+def blade_mesh(sections_points, tip):
+    """One closed blade: side strips, a cap over the root section and a fan to the tip point."""
+    num_sec, n = len(sections_points), len(sections_points[0]) // 2
+    # The back repeats the two edge points of the face, so leave those out
+    loop = np.r_[0:n, n + 1:2 * n - 1]
+    m = len(loop)
+    vertices = np.vstack([sections_points[:, loop].reshape(-1, 3), tip])
 
-        blade_start_idx = v_idx
+    i, j = np.meshgrid(np.arange(num_sec - 1) * m, np.arange(m), indexing='ij')
+    j_next = (j + 1) % m
+    p1, p2, p3, p4 = (q.ravel() for q in (i + j, i + j_next, i + m + j, i + m + j_next))
+    faces = [np.c_[p1, p3, p2], np.c_[p2, p3, p4]]
 
-        for sec in sections_points:
-            for pt in sec:
-                x_rot = pt[0] * c_a - pt[1] * s_a
-                y_rot = pt[0] * s_a + pt[1] * c_a
-                vertices.append([x_rot, y_rot, pt[2]])
-                v_idx += 1
+    # Root cap: strips between the face and the back
+    f = np.arange(n)
+    bk = np.r_[0, np.arange(m - 1, n - 1, -1), n - 1]
+    faces += [np.c_[f[:-1], f[1:], bk[1:]][:-1], np.c_[f[:-1], bk[1:], bk[:-1]][1:]]
 
-        num_sec = len(sections_points)
-        pts_per_sec = len(sections_points[0])
+    # Tip fan
+    last, k = (num_sec - 1) * m, np.arange(m)
+    faces.append(np.c_[last + k, np.full(m, len(vertices) - 1), last + (k + 1) % m])
+    return vertices, np.vstack(faces)
 
-        # Faces between sections
-        for i in range(num_sec - 1):
-            for j in range(pts_per_sec):
-                j_next = (j + 1) % pts_per_sec
 
-                p1 = blade_start_idx + i * pts_per_sec + j
-                p2 = blade_start_idx + i * pts_per_sec + j_next
-                p3 = blade_start_idx + (i + 1) * pts_per_sec + j
-                p4 = blade_start_idx + (i + 1) * pts_per_sec + j_next
+def hub_size(sections_points, D, d_D):
+    """Hub radius and axial limits. The hub covers the blade root with a margin of 0.05 D each side."""
+    root_z = sections_points[0][:, 2]
+    return d_D * D / 2.0, root_z.min() - 0.05 * D, root_z.max() + 0.05 * D
 
-                faces.append([p1, p2, p3])
-                faces.append([p2, p4, p3])
 
-        # Cap tip by connecting to centroid
-        tip_start = blade_start_idx + (num_sec - 1) * pts_per_sec
-        tip_centroid_idx = v_idx
-        t_cent = np.mean([vertices[tip_start + j] for j in range(pts_per_sec)], axis=0)
-        vertices.append(t_cent)
-        v_idx += 1
-        for j in range(pts_per_sec):
-            faces.append([tip_centroid_idx, tip_start + j, tip_start + (j+1)%pts_per_sec])
-
-        # We will intentionally leave the root open so it seamlessly intersects with the hub body
-
-    # Build Hub
-    R_hub = (d_D * D) / 2.0 # Custom hub radius
-    # Get z-limits from the blade roots to cover the entire attachment area
-    all_z = [pt[2] for sec in sections_points for pt in sec]
-    root_z = [pt[2] for pt in sections_points[0]]
-    z_min = min(root_z) - 0.05 * D # extend front
-    z_max = max(root_z) + 0.05 * D # extend back
-
-    num_hub_theta = 120
-    num_hub_z = 2
-    hub_thetas = np.linspace(0, 2*np.pi, num_hub_theta)
-    hub_zs = np.linspace(z_min, z_max, num_hub_z)
-
-    hub_start_idx = v_idx
-    for hz in hub_zs:
-        for hth in hub_thetas:
-            vertices.append([R_hub * np.cos(hth), R_hub * np.sin(hth), hz])
-            v_idx += 1
-
-    # Hub cylinder faces
-    for i in range(num_hub_z - 1):
-        for j in range(num_hub_theta):
-            j_next = (j + 1) % num_hub_theta
-            p1 = hub_start_idx + i * num_hub_theta + j
-            p2 = hub_start_idx + i * num_hub_theta + j_next
-            p3 = hub_start_idx + (i + 1) * num_hub_theta + j
-            p4 = hub_start_idx + (i + 1) * num_hub_theta + j_next
-
-            faces.append([p1, p2, p3])
-            faces.append([p2, p4, p3])
-
-    # Top Cap (z_max)
-    top_center_idx = v_idx
-    vertices.append([0, 0, z_max])
-    v_idx += 1
-    for j in range(num_hub_theta):
-        faces.append([top_center_idx,
-                      hub_start_idx + (num_hub_z - 1) * num_hub_theta + j,
-                      hub_start_idx + (num_hub_z - 1) * num_hub_theta + (j+1)%num_hub_theta])
-
-    # Bottom Cap (z_min)
-    bottom_center_idx = v_idx
-    vertices.append([0, 0, z_min])
-    v_idx += 1
-    for j in range(num_hub_theta):
-        faces.append([bottom_center_idx,
-                      hub_start_idx + (j+1)%num_hub_theta,
-                      hub_start_idx + j])
-
-    vertices = np.array(vertices)
-    faces = np.array(faces)
+def hub_mesh(R_hub, z_min, z_max, num_theta=120):
+    """A closed cylinder."""
+    th = np.arange(num_theta) * 2 * np.pi / num_theta
+    ring = np.c_[R_hub * np.cos(th), R_hub * np.sin(th)]
+    vertices = np.vstack([np.c_[ring, np.full(num_theta, z_min)], np.c_[ring, np.full(num_theta, z_max)],
+                          [[0, 0, z_min], [0, 0, z_max]]])
+    j = np.arange(num_theta)
+    k = (j + 1) % num_theta
+    n = num_theta
+    faces = np.vstack([np.c_[j, k, n + j], np.c_[k, n + k, n + j],
+                       np.c_[np.full(n, 2 * n), k, j], np.c_[np.full(n, 2 * n + 1), n + j, n + k]])
     return vertices, faces
 
 
-def write_step(sections_points, D, Z, d_D, save_path):
+def build_parts(sections_points, tip, D, Z, d_D):
+    """Every blade and the hub as separate closed bodies: a list of (vertices, faces)."""
+    vertices, faces = blade_mesh(sections_points, tip)
+    parts = []
+    for blade in range(Z):
+        c_a, s_a = np.cos(blade * 2 * np.pi / Z), np.sin(blade * 2 * np.pi / Z)
+        parts.append((vertices @ np.array([[c_a, s_a, 0], [-s_a, c_a, 0], [0, 0, 1]]), faces))
+    parts.append(hub_mesh(*hub_size(sections_points, D, d_D)))
+    return parts
+
+
+def build_mesh(sections_points, tip, D, Z, d_D):
+    """All bodies in one list of triangles. They overlap at the roots, which is fine for a preview."""
+    parts = build_parts(sections_points, tip, D, Z, d_D)
+    offsets = np.cumsum([0] + [len(v) for v, _ in parts[:-1]])
+    return np.vstack([v for v, _ in parts]), np.vstack([f + o for (_, f), o in zip(parts, offsets)])
+
+
+def build_solid(sections_points, tip, D, Z, d_D):
+    """Union of the blades and the hub: one closed surface with nothing left inside it."""
+    from manifold3d import Error, Manifold, Mesh64, OpType
+    bodies = [Manifold(Mesh64(np.ascontiguousarray(v / D), np.ascontiguousarray(f, dtype=np.uint64)))
+              for v, f in build_parts(sections_points, tip, D, Z, d_D)]
+    solid = Manifold.batch_boolean(bodies, OpType.Add)
+    if solid.status() != Error.NoError or solid.is_empty():
+        raise ValueError(f"The blades and the hub could not be joined ({solid.status()}).")
+    out = solid.to_mesh64()
+    return np.asarray(out.vert_properties)[:, :3] * D, np.asarray(out.tri_verts).astype(np.int64)
+
+
+def write_step(sections_points, tip, D, Z, d_D, save_path):
+    """One NURBS solid in millimetres, which is the unit CadQuery writes in the STEP header."""
     import cadquery as cq
+    from OCP.BRepOffsetAPI import BRepOffsetAPI_ThruSections
 
-    # Rebuild as NURBS surfaces using CadQuery
-    wires = []
-    for sec in sections_points:
-        pts = [cq.Vector(p[0], p[1], p[2]) for p in sec]
+    # One spline for the face and one for the back, so the sharp edges stay sharp
+    loft = BRepOffsetAPI_ThruSections(False, False)
+    loft.CheckCompatibility(False)
+    root_edges = None
+    for sec in sections_points * 1000:
+        n = len(sec) // 2
+        face, back = sec[:n], np.vstack([sec[n - 1], sec[n + 1:-1], sec[0]])
+        edges = [cq.Edge.makeSpline([cq.Vector(*p) for p in side]) for side in (face, back)]
+        root_edges = root_edges or edges
+        loft.AddWire(cq.Wire.assembleEdges(edges).wrapped)
+    loft.AddVertex(cq.Vertex.makeVertex(*(tip * 1000)).wrapped)
+    loft.Build()
 
-        # Filter out perfectly duplicate adjacent points which crash OpenCASCADE
-        filtered_pts = [pts[0]]
-        for p in pts[1:]:
-            if (p - filtered_pts[-1]).Length > 1e-6:
-                filtered_pts.append(p)
+    # The root section is curved, so the loft leaves it open. Close it before the union.
+    sides = cq.Shape.cast(loft.Shape()).Faces()
+    blade = cq.Solid.makeSolid(cq.Shell.makeShell(sides + [cq.Face.makeNSidedSurface(root_edges, [])]))
 
-        # Close the loop
-        if (filtered_pts[0] - filtered_pts[-1]).Length > 1e-6:
-            filtered_pts.append(filtered_pts[0])
-
-        edge = cq.Edge.makeSpline(filtered_pts)
-        wire = cq.Wire.assembleEdges([edge])
-        wires.append(wire)
-
-    # Loft the wires for one blade
-    solid = cq.Solid.makeLoft(wires)
-    blade = cq.Workplane("XY").add(solid)
-
-    # Rotate and union all blades
-    propeller = None
-    for b in range(Z):
-        angle = b * (360.0 / Z)
-        rotated_blade = blade.rotate((0,0,0), (0,0,1), angle)
-        if propeller is None:
-            propeller = rotated_blade
-        else:
-            propeller = propeller.union(rotated_blade)
-
-    # Calculate Hub dimensions and union
-    R_hub_cq = (d_D * D) / 2.0
-    root_z = [pt[2] for pt in sections_points[0]]
-    z_min_cq = min(root_z) - 0.05 * D
-    z_max_cq = max(root_z) + 0.05 * D
-
-    hub = cq.Workplane("XY").workplane(offset=z_min_cq).circle(R_hub_cq).extrude(z_max_cq - z_min_cq)
-
-    # Union to create a single continuous enclosed body
-    propeller = propeller.union(hub)
-
-    try:
-        # Attempt to fillet the intersection edges between blades and hub
-        # We select edges whose center points sit exactly on the hub radius
-        class RootIntersectionSelector(cq.Selector):
-            def filter(self, objectList):
-                res = []
-                for o in objectList:
-                    if type(o) == cq.Edge:
-                        # Check midpoint of edge
-                        pt = o.positionAt(0.5)
-                        rad = (pt.x**2 + pt.y**2)**0.5
-                        if abs(rad - R_hub_cq) < 1e-2: # near the hub surface
-                            res.append(o)
-                return res
-
-        fillet_radius = 0.015 * D # standard proportional fillet
-        propeller = propeller.edges(RootIntersectionSelector()).fillet(fillet_radius)
-    except Exception as e:
-        print(f"Note: Could not calculate fillet mesh. Proceeding with sharp intersections. ({e})")
-
-    cq.exporters.export(propeller, save_path)
+    R_hub, z_min, z_max = (1000 * q for q in hub_size(sections_points, D, d_D))
+    hub = cq.Solid.makeCylinder(R_hub, z_max - z_min, cq.Vector(0, 0, z_min))
+    axis = cq.Vector(0, 0, 0), cq.Vector(0, 0, 1)
+    propeller = hub.fuse(*[blade.rotate(*axis, k * 360.0 / Z) for k in range(Z)])
+    solids = propeller.Solids()
+    if len(solids) != 1 or not solids[0].isValid():
+        raise ValueError("The STEP solid could not be built for these parameters. Export STL or OBJ instead.")
+    cq.exporters.export(cq.Workplane(obj=solids[0]), save_path, exportType="STEP")
 
 
 def write_obj(vertices, faces, save_path):
     with open(save_path, 'w') as f:
         f.write("# Wageningen B-Series Propeller Generator\n")
         for v in vertices:
-            f.write(f"v {v[0]:.6f} {v[1]:.6f} {v[2]:.6f}\n")
+            f.write(f"v {v[0]:.9f} {v[1]:.9f} {v[2]:.9f}\n")
         for face in faces:
             # OBJ uses 1-based indexing
             f.write(f"f {face[0]+1} {face[1]+1} {face[2]+1}\n")
@@ -348,7 +291,20 @@ def write_obj(vertices, faces, save_path):
 def write_stl(vertices, faces, save_path):
     from stl import mesh
     prop_mesh = mesh.Mesh(np.zeros(faces.shape[0], dtype=mesh.Mesh.dtype))
-    for i, f in enumerate(faces):
-        for j in range(3):
-            prop_mesh.vectors[i][j] = vertices[f[j], :]
+    prop_mesh.vectors[:] = vertices[faces]
     prop_mesh.save(save_path)
+
+
+def export_model(save_path, D, Z, P_D, Ae_Ao, rake_deg, d_D, num_points, num_radial):
+    """Write the full propeller. The file extension picks the format: .step, .obj, otherwise STL."""
+    ext = os.path.splitext(save_path)[1].lower()
+    is_step = ext in ('.step', '.stp')
+    if is_step:  # splines need fewer points, and every extra one slows the solid modeller down
+        num_points, num_radial = min(num_points, 60), min(num_radial, 20)
+    sections_points = blade_sections(D, Z, P_D, Ae_Ao, rake_deg, d_D, num_points, num_radial)
+    tip = tip_point(D, Z, P_D, rake_deg)
+    if is_step:
+        write_step(sections_points, tip, D, Z, d_D, save_path)
+    else:
+        vertices, faces = build_solid(sections_points, tip, D, Z, d_D)
+        (write_obj if ext == '.obj' else write_stl)(vertices, faces, save_path)

@@ -102,8 +102,6 @@ class BSeriesGeneratorApp:
                 messagebox.showinfo("Success", "3D Point cloud (.txt) generated!")
             
             if export_stl or view_3d:
-                vertices, faces = geometry.build_mesh(sections_points, D, Z, d_D)
-
                 if export_stl:
                     save_path = filedialog.asksaveasfilename(
                         defaultextension=".stl",
@@ -115,21 +113,18 @@ class BSeriesGeneratorApp:
                         self.status_label.config(text="Save cancelled.", foreground="blue")
                         return
                         
-                    if save_path.lower().endswith('.step'):
+                    if save_path.lower().endswith(('.step', '.stp')):
                         self.status_label.config(text="Building solid NURBS model (this may take a minute)...", foreground="orange")
                         self.root.update()
-                        geometry.write_step(sections_points, D, Z, d_D, save_path)
-                    elif save_path.lower().endswith('.obj'):
-                        geometry.write_obj(vertices, faces, save_path)
-                    else:
-                        # Export STL (default)
-                        geometry.write_stl(vertices, faces, save_path)
+                    geometry.export_model(save_path, D, Z, P_D, Ae_Ao, rake_deg, d_D, num_points, num_radial)
 
                     self.status_label.config(text=f"Mesh Saved: {save_path}", foreground="green")
                     messagebox.showinfo("Success", f"Full {Z}-blade 3D Mesh saved successfully!")
 
                 if view_3d:
                     self.status_label.config(text="Opening 3D Viewer...", foreground="green")
+                    tip = geometry.tip_point(D, Z, P_D, rake_deg)
+                    vertices, faces = geometry.build_mesh(sections_points, tip, D, Z, d_D)
                     fig = plt.figure("Propeller 3D View (Full Assembly)")
                     ax = fig.add_subplot(111, projection='3d')
                     ax.plot_trisurf(vertices[:, 0], vertices[:, 1], vertices[:, 2], triangles=faces, cmap='viridis', edgecolor='none')
