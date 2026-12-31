@@ -24,7 +24,7 @@ class BSeriesGeneratorApp:
         style.theme_use('clam')
         
         # Title Label
-        ttk.Label(root, text="B4-70 Propeller Geometry Generator", font=('Helvetica', 14, 'bold')).pack(pady=10)
+        ttk.Label(root, text="B-Series Propeller Geometry Generator", font=('Helvetica', 14, 'bold')).pack(pady=10)
         
         # Input Frame
         input_frame = ttk.Frame(root)
@@ -62,20 +62,30 @@ class BSeriesGeneratorApp:
         self.status_label = ttk.Label(root, text="Ready.", foreground="blue")
         self.status_label.pack(pady=5)
 
+    def read_number(self, name, kind=float):
+        text = self.params[name].get().strip()
+        try:
+            return kind(text)
+        except ValueError:
+            wanted = "a whole number" if kind is int else "a number"
+            raise ValueError(f"{name} must be {wanted}. You entered '{text}'.") from None
+
     def generate_geometry(self, export_txt=False, export_stl=False, view_3d=False):
         try:
             self.status_label.config(text="Generating...", foreground="orange")
             self.root.update()
             
             # Fetch inputs
-            D = float(self.params["Diameter (m)"].get())
-            Z = int(self.params["Number of Blades (Z)"].get())
-            P_D = float(self.params["Pitch/Diameter (P/D)"].get())
-            Ae_Ao = float(self.params["Expanded Area Ratio (Ae/Ao)"].get())
-            rake_deg = float(self.params["Rake Angle (deg)"].get())
-            d_D = float(self.params.get("Hub/Diameter Ratio (d/D)", tk.StringVar(value="0.20")).get())
-            num_points = int(self.params["Chord Points (per slice)"].get())
-            num_radial = int(self.params["Radial Slices (smoothness)"].get())
+            D = self.read_number("Diameter (m)")
+            Z = self.read_number("Number of Blades (Z)", int)
+            P_D = self.read_number("Pitch/Diameter (P/D)")
+            Ae_Ao = self.read_number("Expanded Area Ratio (Ae/Ao)")
+            rake_deg = self.read_number("Rake Angle (deg)")
+            d_D = self.read_number("Hub/Diameter Ratio (d/D)")
+            num_points = self.read_number("Chord Points (per slice)", int)
+            num_radial = self.read_number("Radial Slices (smoothness)", int)
+            notes = geometry.check_inputs(D, Z, P_D, Ae_Ao, rake_deg, d_D, num_points, num_radial)
+            note_text = "".join(f"\n\nNote: {note}" for note in notes)
             
             # Downsample for 3D Viewer to prevent matplotlib lag
             if view_3d and not export_stl:
@@ -99,7 +109,7 @@ class BSeriesGeneratorApp:
                 with open(save_path, "w") as file:
                     file.write("\n".join(geometry.xyz_lines(sections_points)))
                 self.status_label.config(text=f"TXT Saved: {save_path}", foreground="green")
-                messagebox.showinfo("Success", "3D Point cloud (.txt) generated!")
+                messagebox.showinfo("Success", "3D Point cloud (.txt) generated!" + note_text)
             
             if export_stl or view_3d:
                 if export_stl:
@@ -119,7 +129,7 @@ class BSeriesGeneratorApp:
                     geometry.export_model(save_path, D, Z, P_D, Ae_Ao, rake_deg, d_D, num_points, num_radial)
 
                     self.status_label.config(text=f"Mesh Saved: {save_path}", foreground="green")
-                    messagebox.showinfo("Success", f"Full {Z}-blade 3D Mesh saved successfully!")
+                    messagebox.showinfo("Success", f"Full {Z}-blade 3D Mesh saved successfully!" + note_text)
 
                 if view_3d:
                     self.status_label.config(text="Opening 3D Viewer...", foreground="green")

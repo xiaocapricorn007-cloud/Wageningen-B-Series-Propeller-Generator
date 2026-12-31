@@ -78,6 +78,27 @@ V2_TABLE = np.array([
 ])
 
 
+def check_inputs(D, Z, P_D, Ae_Ao, rake_deg, d_D, num_points, num_radial):
+    """Raise ValueError for values that cannot give a propeller. Return notes for values outside the series."""
+    limits = [
+        ("Diameter (m)", D, 1e-3, 100), ("Number of Blades (Z)", Z, 2, 7),
+        ("Pitch/Diameter (P/D)", P_D, 0.1, 5), ("Expanded Area Ratio (Ae/Ao)", Ae_Ao, 0.05, 1.5),
+        ("Rake Angle (deg)", rake_deg, -45, 45), ("Hub/Diameter Ratio (d/D)", d_D, 0.15, 0.5),
+        ("Chord Points (per slice)", num_points, 10, 1000), ("Radial Slices (smoothness)", num_radial, 5, 500),
+    ]
+    for name, value, low, high in limits:
+        if not low <= value <= high:  # also catches nan
+            raise ValueError(f"{name} must be between {low:g} and {high:g}. You entered {value:g}.")
+    notes = []
+    if Z == 2:
+        notes.append("The 1975 paper has no two-blade table, so the three-blade outline is used.")
+    if not 0.5 <= P_D <= 1.4:
+        notes.append("P/D is outside the series range of 0.5 to 1.4.")
+    if not 0.30 <= Ae_Ao <= 1.05:
+        notes.append("Ae/Ao is outside the series range of 0.30 to 1.05.")
+    return notes
+
+
 def section_shape(r_R, P):
     """V1 and V2 at one radius. PCHIP goes through every table value and does not overshoot."""
     shapes = []
@@ -155,7 +176,8 @@ def blade_sections(D, Z, P_D, Ae_Ao, rake_deg, d_D, num_points, num_radial):
 
 
 def xyz_lines(sections_points):
-    lines = ["X\tY\tZ"]
+    """X, Y, Z columns without a heading, because SolidWorks does not accept one."""
+    lines = []
     for sec in sections_points:
         for x, y, z in sec:
             lines.append(f"{x:.6f}\t{y:.6f}\t{z:.6f}")
