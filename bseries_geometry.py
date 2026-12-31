@@ -1,6 +1,88 @@
 """Geometry and file export for Wageningen B-series propellers. No GUI code here."""
 import numpy as np
-from scipy.interpolate import CubicSpline
+from scipy.interpolate import CubicSpline, PchipInterpolator
+
+
+# Tables 1, 2 and 3 of Oosterveld and van Oossanen, "Further computer-analyzed data of the
+# Wageningen B-screw series", International Shipbuilding Progress, vol. 22, no. 251, July 1975.
+R_TABLE = np.array([0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0])
+
+# Four to seven blades: chord c*Z/(D*Ae/Ao), leading edge to generator line a/c, leading edge to
+# maximum thickness b/c. The paper prints b/c = 0 at the tip because the chord is zero there. The
+# value at 0.9 is kept instead, so that the ratio does not collapse just before the tip.
+C_TABLE = np.array([1.662, 1.882, 2.050, 2.152, 2.187, 2.144, 1.970, 1.582, 0.0])
+A_TABLE = np.array([0.617, 0.613, 0.601, 0.586, 0.561, 0.524, 0.463, 0.351, 0.0])
+B_TABLE = np.array([0.350, 0.350, 0.351, 0.355, 0.389, 0.443, 0.479, 0.500, 0.500])
+
+# Three blades
+C_TABLE_3 = np.array([1.633, 1.832, 2.000, 2.120, 2.186, 2.168, 2.127, 1.657, 0.0])
+A_TABLE_3 = np.array([0.616, 0.611, 0.599, 0.583, 0.558, 0.526, 0.481, 0.400, 0.0])
+B_TABLE_3 = np.array([0.350, 0.350, 0.350, 0.355, 0.389, 0.442, 0.478, 0.500, 0.500])
+
+# Maximum thickness t/D = Ar - Br * Z, for every blade number
+AR_TABLE = np.array([0.0526, 0.0464, 0.0402, 0.0340, 0.0278, 0.0216, 0.0154, 0.0092, 0.0030])
+BR_TABLE = np.array([0.0040, 0.0035, 0.0030, 0.0025, 0.0020, 0.0015, 0.0010, 0.0005, 0.0000])
+
+# Section shape. P is -1 at the trailing edge, 0 at maximum thickness and +1 at the leading edge.
+P_TABLE = np.array([-1.0, -0.95, -0.9, -0.8, -0.7, -0.6, -0.5, -0.4, -0.2, 0.0,
+                    0.2, 0.4, 0.5, 0.6, 0.7, 0.8, 0.85, 0.9, 0.95, 1.0])
+
+R_V1 = np.array([0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.7, 1.0])
+V1_TABLE = np.array([
+    [.3000, .2824, .2650, .2300, .1950, .1610, .1280, .0955, .0365, 0,
+     .0096, .0384, .0615, .0920, .1320, .1870, .2230, .2642, .3150, .3860],
+    [.2826, .2630, .2400, .1967, .1570, .1207, .0880, .0592, .0172, 0,
+     .0049, .0304, .0520, .0804, .1180, .1685, .2000, .2353, .2821, .3560],
+    [.2598, .2372, .2115, .1651, .1246, .0899, .0579, .0350, .0084, 0,
+     .0031, .0224, .0417, .0669, .1008, .1465, .1747, .2068, .2513, .3256],
+    [.2306, .2040, .1790, .1333, .0943, .0623, .0376, .0202, .0033, 0,
+     .0027, .0148, .0300, .0503, .0790, .1191, .1445, .1760, .2186, .2923],
+    [.1467, .1200, .0972, .0630, .0395, .0214, .0116, .0044, 0, 0,
+     0, .0033, .0090, .0189, .0357, .0637, .0833, .1088, .1467, .2181],
+    [.0522, .0420, .0330, .0190, .0100, .0040, .0012, 0, 0, 0,
+     0, 0, .0008, .0034, .0085, .0211, .0328, .0500, .0778, .1278],
+    [0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+     0, 0, 0, 0, 0, .0006, .0022, .0067, .0169, .0382],
+    [0] * 20,
+    [0] * 20,
+])
+
+R_V2 = np.array([0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.85, 0.9, 1.0])
+V2_TABLE = np.array([
+    [0, .0540, .1325, .2870, .4280, .5585, .6770, .7805, .9360, 1,
+     .9760, .8825, .8055, .7105, .5995, .4520, .3665, .2600, .1300, 0],
+    [0, .0640, .1455, .3060, .4535, .5842, .6995, .7984, .9446, 1,
+     .9750, .8875, .8170, .7277, .6190, .4777, .3905, .2840, .1560, 0],
+    [0, .0725, .1567, .3228, .4740, .6050, .7184, .8139, .9519, 1,
+     .9751, .8899, .8259, .7415, .6359, .4982, .4108, .3042, .1758, 0],
+    [0, .0800, .1670, .3360, .4885, .6195, .7335, .8265, .9583, 1,
+     .9750, .8920, .8315, .7520, .6505, .5130, .4265, .3197, .1890, 0],
+    [0, .0905, .1810, .3500, .5040, .6353, .7525, .8415, .9645, 1,
+     .9725, .8933, .8345, .7593, .6590, .5220, .4335, .3235, .1935, 0],
+    [0, .0950, .1865, .3569, .5140, .6439, .7580, .8456, .9639, 1,
+     .9710, .8880, .8275, .7478, .6430, .5039, .4135, .3056, .1750, 0],
+    [0, .0965, .1885, .3585, .5110, .6415, .7530, .8426, .9613, 1,
+     .9690, .8790, .8090, .7200, .6060, .4620, .3775, .2720, .1485, 0],
+    [0, .0975, .1900, .3600, .5100, .6400, .7500, .8400, .9600, 1,
+     .9675, .8660, .7850, .6840, .5615, .4140, .3300, .2337, .1240, 0],
+    [0, .0975, .1900, .3600, .5100, .6400, .7500, .8400, .9600, 1,
+     .9635, .8520, .7635, .6545, .5265, .3765, .2925, .2028, .1050, 0],
+    [0, .0975, .1900, .3600, .5100, .6400, .7500, .8400, .9600, 1,
+     .9615, .8450, .7550, .6455, .5160, .3660, .2830, .1950, .1000, 0],
+    [0, .0975, .1900, .3600, .5100, .6400, .7500, .8400, .9600, 1,
+     .9600, .8400, .7500, .6400, .5100, .3600, .2775, .1900, .0975, 0],
+    [0, .0975, .1900, .3600, .5100, .6400, .7500, .8400, .9600, 1,
+     .9600, .8400, .7500, .6400, .5100, .3600, .2775, .1900, .0975, 0],
+])
+
+
+def section_shape(r_R, P):
+    """V1 and V2 at one radius. PCHIP goes through every table value and does not overshoot."""
+    shapes = []
+    for radii, table in ((R_V1, V1_TABLE), (R_V2, V2_TABLE)):
+        row = PchipInterpolator(radii, table)(np.clip(r_R, radii[0], radii[-1]))
+        shapes.append(PchipInterpolator(P_TABLE, row)(P))
+    return shapes
 
 
 def blade_sections(D, Z, P_D, Ae_Ao, rake_deg, d_D, num_points, num_radial):
@@ -8,34 +90,22 @@ def blade_sections(D, Z, P_D, Ae_Ao, rake_deg, d_D, num_points, num_radial):
 
     Each section runs along the face and then back along the back of the blade.
     """
-    # 1. 1969/1975 4-Bladed B-Series Tabular Constants (r/R from 0.2 to 1.0)
-    r_R_base = np.array([0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0])
-    c_r_const_base = np.array([1.662, 1.882, 2.050, 2.152, 2.187, 2.144, 1.970, 1.582, 0.0])
-    a_r_c_r_base = np.array([0.617, 0.613, 0.601, 0.586, 0.561, 0.524, 0.463, 0.351, 0.0])
-    t_r_D_base = np.array([0.0366, 0.0324, 0.0282, 0.0240, 0.0198, 0.0156, 0.0114, 0.0072, 0.0030])
-
     # Smooth interpolation of the radial parameters to create many slices
-    cs_c = CubicSpline(r_R_base, c_r_const_base)
-    cs_a = CubicSpline(r_R_base, a_r_c_r_base)
-    cs_t = CubicSpline(r_R_base, t_r_D_base)
+    three = Z <= 3  # the paper has no table for two blades, so those use the three-blade one
+    cs_c = CubicSpline(R_TABLE, C_TABLE_3 if three else C_TABLE)
+    cs_a = CubicSpline(R_TABLE, A_TABLE_3 if three else A_TABLE)
+    cs_b = PchipInterpolator(R_TABLE, B_TABLE_3 if three else B_TABLE)
+    cs_t = CubicSpline(R_TABLE, AR_TABLE - BR_TABLE * Z)
 
     # Stop at 0.99 to prevent zero-chord tip issues during 3D modeling
     # Start at d_D * 0.90 so the blade penetrates the custom hub for a perfect solid union
     r_R = np.linspace(d_D * 0.90, 0.99, num_radial)
     c_r_const = cs_c(r_R)
     a_r_c_r = cs_a(r_R)
+    b_r_c_r = cs_b(np.maximum(r_R, R_TABLE[0]))
     t_r_D = cs_t(r_R)
 
-    # Non-dimensional chord points P
-    P_raw = np.array([1.0, 0.95, 0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.2, 0.0,
-                      -0.2, -0.4, -0.5, -0.6, -0.7, -0.8, -0.9, -0.95, -1.0])
-
-    # 1975 V1 (Face) and V2 (Back) standard multipliers approximation for continuous airfoil
-    V1_base = np.array([0.0, 0.015, 0.03, 0.06, 0.08, 0.1, 0.11, 0.11, 0.08, 0.0,
-                        0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
-    V2_base = np.array([0.0, 0.14, 0.26, 0.45, 0.60, 0.72, 0.81, 0.88, 0.97, 1.0,
-                        0.94, 0.84, 0.75, 0.64, 0.51, 0.35, 0.18, 0.09, 0.0])
-
+    P_smooth = np.linspace(1.0, -1.0, num_points)
     rake_rad = np.radians(rake_deg)
 
     sections_points = []
@@ -49,15 +119,15 @@ def blade_sections(D, Z, P_D, Ae_Ao, rake_deg, d_D, num_points, num_radial):
         pitch_angle = np.arctan(pitch / (2 * np.pi * r))
         rake_offset = (r - (0.2 * D / 2.0)) * np.tan(rake_rad)
 
-        P_smooth = np.linspace(1.0, -1.0, num_points)
-        cs_V1 = CubicSpline(P_raw[::-1], V1_base[::-1])
-        cs_V2 = CubicSpline(P_raw[::-1], V2_base[::-1])
-        V1_smooth = cs_V1(P_smooth)
-        V2_smooth = cs_V2(P_smooth)
-
+        V1_smooth, V2_smooth = section_shape(r_R[i], P_smooth)
         y_face = V1_smooth * t_max
         y_back = (V1_smooth + V2_smooth) * t_max
-        s_dist = (P_smooth * (chord / 2.0)) - ((a_r_c_r[i] - 0.5) * chord)
+
+        # Distance along the pitch line from the generator line. The leading edge is a ahead of that
+        # line and maximum thickness (P = 0) sits b behind the leading edge, so P > 0 covers a
+        # length b and P < 0 a length c - b.
+        from_max_t = np.where(P_smooth > 0, P_smooth * b_r_c_r[i], P_smooth * (1 - b_r_c_r[i])) * chord
+        s_dist = from_max_t + (a_r_c_r[i] - b_r_c_r[i]) * chord
 
         current_section = []
         # Face
