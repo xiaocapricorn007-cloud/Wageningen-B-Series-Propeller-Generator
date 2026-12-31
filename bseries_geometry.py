@@ -284,8 +284,11 @@ def build_solid(sections_points, tip, D, Z, d_D):
 
 def write_step(sections_points, tip, D, Z, d_D, save_path):
     """One NURBS solid in millimetres, which is the unit CadQuery writes in the STEP header."""
-    import cadquery as cq
-    from OCP.BRepOffsetAPI import BRepOffsetAPI_ThruSections
+    try:
+        import cadquery as cq
+        from OCP.BRepOffsetAPI import BRepOffsetAPI_ThruSections
+    except ImportError:
+        raise ImportError("STEP export needs CadQuery. Install it with: pip install cadquery") from None
 
     # One spline for the face and one for the back, so the sharp edges stay sharp
     loft = BRepOffsetAPI_ThruSections(False, False)

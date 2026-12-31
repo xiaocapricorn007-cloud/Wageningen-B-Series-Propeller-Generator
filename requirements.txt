@@ -1,0 +1,5 @@
+numpy
+scipy
+matplotlib
+numpy-stl
+manifold3d

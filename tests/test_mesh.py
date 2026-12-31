@@ -117,7 +117,7 @@ def test_blade_volume_converges_with_resolution():
 cq = pytest.importorskip("cadquery", reason="STEP export needs CadQuery")
 
 
-@pytest.mark.parametrize("name", ["default B4-70", "B3-35 low pitch"])
+@pytest.mark.parametrize("name", ["default B4-70", "B7-85 high pitch"])
 def test_step_is_one_valid_solid_and_agrees_with_the_stl(tmp_path, name):
     design = DESIGNS[name]
     D = design[0]
@@ -125,12 +125,16 @@ def test_step_is_one_valid_solid_and_agrees_with_the_stl(tmp_path, name):
     g.export_model(str(tmp_path / "p.stl"), *design)
     solids = cq.importers.importStep(str(tmp_path / "p.step")).solids().vals()
     assert len(solids) == 1 and solids[0].isValid()
-    mesh = load(tmp_path / "p.stl", D)
-    # STEP is in millimetres, STL in metres
-    assert solids[0].Volume() == pytest.approx(mesh.volume * 1e9, rel=5e-3)
-    v = np.array([p.toTuple() for p in solids[0].tessellate(D * 0.2, 0.1)[0]])
-    np.testing.assert_allclose(np.ptp(v, axis=0), mesh.extents * 1000, rtol=5e-3)
-    assert np.hypot(v[:, 0], v[:, 1]).max() == pytest.approx(500 * D, rel=1e-3)
+    # STEP is in millimetres, STL in metres. The solid is meshed finely first, because CadQuery's own
+    # Volume() is an estimate that was 1.4 percent off on these curved faces.
+    v, t = solids[0].tessellate(D * 0.1, 0.05)
+    step = trimesh.Trimesh(np.array([p.toTuple() for p in v]) / 1000, np.array(t))
+    stl = load(tmp_path / "p.stl", D)
+    assert step.volume == pytest.approx(stl.volume, rel=3e-3)
+    np.testing.assert_allclose(step.extents, stl.extents, rtol=2e-3)
+    for a, b in ((step, stl), (stl, step)):
+        gap = trimesh.proximity.closest_point(b, a.sample(3000, seed=1))[1]
+        assert gap.max() < 1e-3 * D
 
 
 def test_stl_and_obj_agree(tmp_path):

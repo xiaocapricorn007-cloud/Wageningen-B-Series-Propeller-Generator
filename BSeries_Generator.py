@@ -124,7 +124,7 @@ class BSeriesGeneratorApp:
                         return
                         
                     if save_path.lower().endswith(('.step', '.stp')):
-                        self.status_label.config(text="Building solid NURBS model (this may take a minute)...", foreground="orange")
+                        self.status_label.config(text="Building solid NURBS model (this may take a few minutes)...", foreground="orange")
                         self.root.update()
                     geometry.export_model(save_path, D, Z, P_D, Ae_Ao, rake_deg, d_D, num_points, num_radial)
 

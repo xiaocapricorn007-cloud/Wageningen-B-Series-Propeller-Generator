@@ -1,5 +1,6 @@
 """The real Tk window, driven through its own buttons and fields. Only the file and message dialogs are replaced."""
 import os
+import sys
 import tkinter as tk
 
 import numpy as np
@@ -70,6 +71,13 @@ def test_export_button_writes_the_requested_propeller(app, tmp_path, monkeypatch
     assert m.is_watertight and m.volume > 0
     assert 2 * np.hypot(m.vertices[:, 0], m.vertices[:, 1]).max() == pytest.approx(0.25, rel=1e-5)
     assert app.messages == [("showinfo", "Full 5-blade 3D Mesh saved successfully!")]
+
+
+def test_step_without_cadquery_says_what_to_install(app, tmp_path, monkeypatch):
+    save_to(monkeypatch, tmp_path / "p.step")
+    monkeypatch.setitem(sys.modules, "cadquery", None)
+    click(app, "Export 3D CAD")
+    assert app.messages[0][0] == "showerror" and "pip install cadquery" in app.messages[0][1]
 
 
 def test_cancelled_save_writes_nothing(app, tmp_path, monkeypatch):
