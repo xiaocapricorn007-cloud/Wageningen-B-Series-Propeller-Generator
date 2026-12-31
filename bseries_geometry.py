@@ -108,25 +108,39 @@ def section_shape(r_R, P):
     return shapes
 
 
-def blade_sections(D, Z, P_D, Ae_Ao, rake_deg, d_D, num_points, num_radial):
-    """Points of one blade, shape (num_radial, 2 * num_points, 3), in metres.
+def outline(Z, r_R):
+    """Leading edge a and trailing edge c - a, measured from the generator line, times Z/(D*Ae/Ao).
+
+    Both follow sqrt(1 - r/R) times a smooth curve through the table. The square root is the usual
+    form for a blade outline (Carlton, Marine Propellers and Propulsion, section 3.5). It rounds the
+    tip between 0.9 and 1.0, where the table has no values.
+    """
+    # the paper has no table for two blades, so those use the three-blade one
+    c, a = (C_TABLE_3, A_TABLE_3) if Z <= 3 else (C_TABLE, A_TABLE)
+    root = np.sqrt(1 - R_TABLE[:-1])
+    return [np.sqrt(1 - r_R) * CubicSpline(R_TABLE[:-1], (part * c)[:-1] / root)(r_R) for part in (a, 1 - a)]
+
+
+def slice_radii(d_D, num_radial):
+    """r/R of each slice, closer together towards the tip where the outline turns quickly."""
+    # Stop at 0.998, because the chord is zero at 1.0. tip_point() closes the blade from there.
+    # Start at d_D * 0.90 so the blade penetrates the custom hub for a perfect solid union
+    return d_D * 0.90 + (0.998 - d_D * 0.90) * np.sin(np.linspace(0, np.pi / 2, num_radial))
+
+
+def blade_sections(D, Z, P_D, Ae_Ao, rake_deg, d_D, num_points, num_radial, r_R=None):
+    """Points of one blade, shape (number of slices, 2 * num_points, 3), in metres.
 
     Each section runs along the face and then back along the back of the blade.
+    Pass r_R to choose the slices yourself instead of using slice_radii().
     """
     # Smooth interpolation of the radial parameters to create many slices
-    three = Z <= 3  # the paper has no table for two blades, so those use the three-blade one
-    cs_c = CubicSpline(R_TABLE, C_TABLE_3 if three else C_TABLE)
-    cs_a = CubicSpline(R_TABLE, A_TABLE_3 if three else A_TABLE)
-    cs_b = PchipInterpolator(R_TABLE, B_TABLE_3 if three else B_TABLE)
-    cs_t = CubicSpline(R_TABLE, AR_TABLE - BR_TABLE * Z)
-
-    # Stop at 0.99, because the chord is zero at 1.0. tip_point() closes the blade from there.
-    # Start at d_D * 0.90 so the blade penetrates the custom hub for a perfect solid union
-    r_R = np.linspace(d_D * 0.90, 0.99, num_radial)
-    c_r_const = cs_c(r_R)
-    a_r_c_r = cs_a(r_R)
-    b_r_c_r = cs_b(np.maximum(r_R, R_TABLE[0]))
-    t_r_D = cs_t(r_R)
+    r_R = slice_radii(d_D, num_radial) if r_R is None else np.asarray(r_R, dtype=float)
+    lead, trail = outline(Z, r_R)
+    c_r_const = lead + trail
+    a_r_c_r = lead / c_r_const
+    b_r_c_r = PchipInterpolator(R_TABLE, B_TABLE_3 if Z <= 3 else B_TABLE)(np.maximum(r_R, R_TABLE[0]))
+    t_r_D = CubicSpline(R_TABLE, AR_TABLE - BR_TABLE * Z)(r_R)
 
     P_smooth = np.linspace(1.0, -1.0, num_points)
     rake_rad = np.radians(rake_deg)

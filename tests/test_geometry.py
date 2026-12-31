@@ -7,12 +7,13 @@ import bseries_geometry as g
 from reference import V, geom_for, measure, published_v
 
 D = 0.25
-TABLE_R = np.arange(2, 10) / 10
 
 
-def blade(Z=4, P_D=1.0, Ae_Ao=0.70, rake=0.0, d_D=0.2 / 0.9, n=401, m=80):
-    # d/D = 0.2/0.9 makes the first slice r/R = 0.20 and 80 slices make the step 0.01
-    secs = g.blade_sections(D, Z, P_D, Ae_Ao, rake, d_D, n, m)
+RADII = np.arange(15, 100) / 100  # includes every radius printed in the tables
+
+
+def blade(Z=4, P_D=1.0, Ae_Ao=0.70, rake=0.0, n=401):
+    secs = g.blade_sections(D, Z, P_D, Ae_Ao, rake, 0.2, n, None, r_R=RADII)
     return {round(2 * q["r"] / D, 4): q for q in map(measure, secs)}
 
 
@@ -45,8 +46,7 @@ def test_leading_edge_and_maximum_thickness_positions_match_table_1(Z):
 
 @pytest.mark.parametrize("r_R", [0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.85, 0.9])
 def test_section_ordinates_match_tables_2_and_3(r_R):
-    # d/D = 0.15/0.9 and 85 slices put slices on every tabulated radius from 0.15 up
-    q = blade(d_D=0.15 / 0.9, m=85)[r_R]
+    q = blade()[r_R]
     x_mt = q["le_to_generator"] - q["le_to_max_t"]
     x = q["xf"] - x_mt
     P = np.where(x > 0, x / x.max(), -x / x.min())
@@ -83,12 +83,20 @@ def expanded_area_ratio(Z, Ae_Ao, hub=0.167):
 
 
 @pytest.mark.parametrize("Z,Ae_Ao", [(3, 0.50), (4, 0.695), (5, 0.75), (7, 0.85)])
-def test_expanded_area_is_within_3_percent_of_the_request(Z, Ae_Ao):
-    # The published chords do not give back Ae/Ao exactly, so equality would be the wrong test.
-    assert expanded_area_ratio(Z, Ae_Ao) / Ae_Ao == pytest.approx(1.0, abs=0.03)
+def test_expanded_area_is_within_half_a_percent_of_the_request(Z, Ae_Ao):
+    # Ae/Ao only scales the chords. That their area then adds up to it is a check on the whole outline.
+    assert expanded_area_ratio(Z, Ae_Ao) / Ae_Ao == pytest.approx(1.0, abs=0.005)
 
 
 def test_geometry_scales_with_diameter():
     a = g.blade_sections(0.1, 4, 1.0, 0.7, 15.0, 0.2, 21, 10)
     b = g.blade_sections(3.0, 4, 1.0, 0.7, 15.0, 0.2, 21, 10)
     np.testing.assert_allclose(b, 30 * a, rtol=1e-10, atol=1e-14)
+
+
+@pytest.mark.parametrize("Z", [3, 4])
+def test_leading_edge_outline_has_no_hook_at_the_tip(Z):
+    # The outline drawn in the published plan of the series is convex: its slope never turns back outwards.
+    secs = [measure(s) for s in g.blade_sections(D, Z, 1.0, 0.7, 0.0, 0.2, 41, None, r_R=np.linspace(0.8, 0.998, 60))]
+    slope = np.diff([q["le_to_generator"] for q in secs]) / np.diff([q["r"] for q in secs])
+    assert np.diff(slope).max() < 0

@@ -16,7 +16,7 @@ mpl.rcParams['font.sans-serif'] = ['Arial', 'DejaVu Sans']
 class BSeriesGeneratorApp:
     def __init__(self, root):
         self.root = root
-        self.root.title("Wageningen B-Series 3D Generator (1975 Polynomials)")
+        self.root.title("Wageningen B-Series 3D Generator (1975 Tables)")
         self.root.geometry("450x480")
         
         # Style

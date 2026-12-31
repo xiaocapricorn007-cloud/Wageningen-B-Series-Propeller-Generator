@@ -57,7 +57,7 @@ def test_xyz_button_writes_plain_columns(app, tmp_path, monkeypatch):
     assert pts.shape == (12 * 2 * 20, 3)
     r = np.hypot(pts[:, 0], pts[:, 1])
     assert r.min() == pytest.approx(0.9 * 0.2 * 0.11925 / 2, abs=2e-6)
-    assert r.max() == pytest.approx(0.99 * 0.11925 / 2, abs=2e-6)
+    assert r.max() == pytest.approx(0.998 * 0.11925 / 2, abs=2e-6)
     assert app.messages[0][0] == "showinfo"
 
 
