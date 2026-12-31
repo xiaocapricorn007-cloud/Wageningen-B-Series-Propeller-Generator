@@ -117,7 +117,8 @@ def blade_sections(D, Z, P_D, Ae_Ao, rake_deg, d_D, num_points, num_radial):
         t_max = t_r_D[i] * D
         pitch = P_D * D
         pitch_angle = np.arctan(pitch / (2 * np.pi * r))
-        rake_offset = (r - (0.2 * D / 2.0)) * np.tan(rake_rad)
+        # +Z is the direction of travel (the back of the blade faces it), so aft rake goes to -Z
+        rake_offset = -(r - (0.2 * D / 2.0)) * np.tan(rake_rad)
 
         V1_smooth, V2_smooth = section_shape(r_R[i], P_smooth)
         y_face = V1_smooth * t_max
